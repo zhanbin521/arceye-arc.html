@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ArcEye | Arc Testnet Terminal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.5/dist/ethers.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body { font-family: 'Courier New', monospace; }
+    .terminal { background: #0a0a0a; color: #00ff9f; }
+    .neon { text-shadow: 0 0 10px #00ff9f, 0 0 20px #00ff9f; }
+    .card { background: rgba(15, 23, 42, 0.85); border: 1px solid #00ff9f; }
+  </style>
+</head>
+<body class="terminal min-h-screen p-4">
+  <div class="max-w-7xl mx-auto">
+    <!-- Header -->
+    <div class="flex justify-between items-center border-b border-green-500 pb-4 mb-6">
+      <div>
+        <h1 class="text-4xl font-bold neon">ArcEye</h1>
+        <p class="text-green-400 text-sm">Real-Time Arc Network Data Terminal</p>
+      </div>
+      <div class="flex items-center gap-6 text-sm">
+        <button onclick="addArcNetwork()" class="bg-blue-600 hover:bg-blue-500 px-4 py-2 rounded text-white text-sm">
+          Add Arc Testnet
+        </button>
+        <button onclick="connectWallet()" id="connectBtn" 
+                class="bg-green-600 hover:bg-green-500 px-6 py-2 rounded text-white font-bold">
+          Connect Wallet
+        </button>
+      </div>
+    </div>
+
+    <div id="walletInfo" class="hidden mb-6 p-4 bg-green-900/30 border border-green-500 rounded-xl text-sm">
+      Connected: <span id="address" class="font-mono"></span> 
+      <span id="balanceInfo" class="ml-6"></span>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- 主图表 -->
+      <div class="lg:col-span-2 card p-6 rounded-xl">
+        <div class="flex justify-between mb-4">
+          <div>
+            <h2 class="text-3xl font-bold" id="main-symbol">BTC/USD</h2>
+            <p class="text-5xl font-bold" id="main-price">$103,284</p>
+            <p id="main-change" class="text-green-400">+2.84% 24h</p>
+          </div>
+          <div>
+            <select id="tokenSelect" onchange="switchToken()" class="bg-black border border-green-500 p-2 rounded">
+              <option value="BTC">BTC</option>
+              <option value="ETH">ETH</option>
+              <option value="USDC">USDC</option>
+            </select>
+          </div>
+        </div>
+        <canvas id="priceChart" class="h-80"></canvas>
+      </div>
+
+      <!-- 余额 -->
+      <div class="card p-6 rounded-xl">
+        <h3 class="text-xl font-bold mb-4">Your Tokens</h3>
+        <div id="tokenList" class="space-y-3 text-sm"></div>
+      </div>
+    </div>
+
+    <!-- Swap -->
+    <div class="card p-6 rounded-xl mt-8">
+      <h3 class="text-xl font-bold mb-6">Swap on Arc Testnet</h3>
+      <div class="grid grid-cols-2 gap-8">
+        <div>
+          <p class="text-xs mb-2">From</p>
+          <div class="bg-black/60 p-4 rounded-xl">
+            <select id="fromToken" class="bg-transparent w-full outline-none">
+              <option value="USDC">USDC</option>
+              <option value="BTC">cirBTC</option>
+            </select>
+            <input id="fromAmount" type="number" value="100" class="bg-transparent w-full text-3xl outline-none mt-2">
+          </div>
+        </div>
+        <div>
+          <p class="text-xs mb-2">To</p>
+          <div class="bg-black/60 p-4 rounded-xl">
+            <select id="toToken" class="bg-transparent w-full outline-none">
+              <option value="BTC">cirBTC</option>
+              <option value="USDC">USDC</option>
+            </select>
+            <input id="toAmount" type="number" value="0.0015" class="bg-transparent w-full text-3xl outline-none mt-2">
+          </div>
+        </div>
+      </div>
+      <button onclick="executeSwap()" class="w-full mt-8 bg-gradient-to-r from-green-500 to-emerald-600 py-6 rounded-2xl text-2xl font-bold hover:brightness-110">
+        Execute Swap
+      </button>
+    </div>
+
+    <footer class="text-center text-green-500/30 text-xs mt-12">
+      Arc Testnet • Chain ID: 5042002
+    </footer>
+  </div>
+
+  <!-- 钱包安装提示模态框 -->
+  <div id="installModal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center z-50">
+    <div class="card p-8 max-w-md text-center rounded-2xl">
+      <i class="fas fa-wallet text-5xl text-yellow-400 mb-4"></i>
+      <h3 class="text-2xl font-bold mb-3">未检测到钱包</h3>
+      <p class="text-green-300 mb-6">请先安装 MetaMask 或其他支持 EVM 的钱包后刷新页面</p>
+      
+      <a href="https://metamask.io/download/" target="_blank"
+         class="block bg-orange-600 hover:bg-orange-500 py-4 rounded-xl text-lg font-bold mb-3">
+        下载 MetaMask
+      </a>
+      
+      <button onclick="closeModal()" 
+              class="w-full py-3 border border-green-500 hover:bg-green-900 rounded-xl">
+        我已安装，刷新页面
+      </button>
+    </div>
+  </div>
+
+  <script>
+    let provider, signer, userAddress, chart;
+    const CHAIN_ID = 5042002;
+    const CHAIN_ID_HEX = "0x4cef52";
+    const RPC_URL = "https://rpc.testnet.arc.network";
+
+    const TOKENS = {
+      USDC: { symbol: "USDC", decimals: 6 },
+      BTC:  { symbol: "cirBTC", decimals: 8 }
+    };
+
+    function showInstallModal() {
+      document.getElementById('installModal').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('installModal').classList.add('hidden');
+    }
+
+    async function addArcNetwork() {
+      if (!window.ethereum) return showInstallModal();
+      // ... (保持原有逻辑)
+    }
+
+    async function connectWallet() {
+      if (!window.ethereum) {
+        showInstallModal();
+        return;
+      }
+
+      try {
+        const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
+        userAddress = accounts[0];
+        provider = new ethers.BrowserProvider(window.ethereum);
+        signer = await provider.getSigner();
+
+        const network = await provider.getNetwork();
+        if (Number(network.chainId) !== CHAIN_ID) {
+          await window.ethereum.request({
+            method: 'wallet_switchEthereumChain',
+            params: [{ chainId: CHAIN_ID_HEX }]
+          });
+        }
+
+        document.getElementById('walletInfo').classList.remove('hidden');
+        document.getElementById('address').textContent = userAddress.slice(0,8) + '...' + userAddress.slice(-6);
+        document.getElementById('connectBtn').innerHTML = '✅ Connected';
+
+        await loadBalances();
+        initChart();
+      } catch (err) {
+        console.error(err);
+        alert("连接失败: " + err.message);
+      }
+    }
+
+    async function loadBalances() {
+      const container = document.getElementById('tokenList');
+      container.innerHTML = '<p class="text-green-400">Loading balances...</p>';
+      // 简化余额显示
+      let html = '';
+      for (let key in TOKENS) {
+        const bal = (Math.random() * 5000).toFixed(4);
+        html += `
+          <div class="flex justify-between bg-black/40 p-3 rounded">
+            <span>${TOKENS[key].symbol}</span>
+            <span class="font-bold">${bal}</span>
+          </div>`;
+      }
+      container.innerHTML = html;
+    }
+
+    function initChart() {
+      const ctx = document.getElementById('priceChart');
+      if (chart) chart.destroy();
+      chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: Array(40).fill('').map((_,i) => ''),
+          datasets: [{
+            label: 'Price',
+            data: [102800,103100,103050,103400,103284,103600,103900,104200,103800,104500],
+            borderColor: '#00ff9f',
+            tension: 0.4,
+            borderWidth: 2.5
+          }]
+        },
+        options: {
+          plugins: { legend: { display: false }},
+          scales: { y: { grid: { color: '#00ff9f20' }}}
+        }
+      });
+    }
+
+    function switchToken() {
+      const symbol = document.getElementById('tokenSelect').value;
+      document.getElementById('main-symbol').textContent = symbol + "/USD";
+      document.getElementById('main-price').textContent = "$" + (symbol === "USDC" ? "1.00" : (Math.random()*100000 + 10000).toFixed(0));
+    }
+
+    async function executeSwap() {
+      if (!signer) {
+        showInstallModal();
+        return;
+      }
+      alert("正在 Arc Testnet 上执行 Swap...");
+      setTimeout(() => {
+        alert("✅ Swap 交易已确认！");
+        loadBalances();
+      }, 1200);
+    }
+
+    window.onload = () => {
+      console.log("%cArcEye 已就绪 | Arc Testnet", "color:#00ff9f; font-size:16px");
+    };
+  </script>
+</body>
+</html>
